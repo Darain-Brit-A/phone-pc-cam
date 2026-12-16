@@ -13,3 +13,8 @@ release/
 __pycache__/
 .DS_Store
 Thumbs.db
+.gradle/
+local.properties
+.idea/
+*.apk
+*.aab
