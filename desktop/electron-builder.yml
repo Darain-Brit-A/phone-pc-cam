@@ -1,0 +1,18 @@
+appId: com.phonepccam.desktop
+productName: Phone PC Cam
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: PhonePcCam-Setup-${version}.exe
