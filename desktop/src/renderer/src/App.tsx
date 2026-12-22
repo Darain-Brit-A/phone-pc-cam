@@ -1,57 +1,76 @@
 import { useEffect, useState } from 'react'
-import { formatBytes, formatDuration } from './format'
+import type { ConnectionState, PccApi, Transport, UsbDevice } from '../../shared/types'
 
-type Transport = 'wifi' | 'usb' | 'bluetooth'
-type Resolution = '720p' | '1080p' | '2160p'
+declare global {
+  interface Window {
+    pcc: PccApi
+  }
+}
 
 const TRANSPORTS: { id: Transport; label: string; note: string }[] = [
-  { id: 'wifi', label: 'Wi-Fi', note: 'Same network as this PC' },
   { id: 'usb', label: 'USB cable', note: 'Needs USB debugging on the phone' },
-  { id: 'bluetooth', label: 'Bluetooth', note: 'Controls and files only, no live video' }
+  { id: 'wifi', label: 'Wi-Fi', note: 'Same network as this PC' },
+  { id: 'bluetooth', label: 'Bluetooth', note: 'Coming in a later update' }
 ]
 
-interface Clip {
-  name: string
-  size: number
-  saved: boolean
+const USB_STATE: Record<string, string> = {
+  device: 'Ready',
+  unauthorized: 'Tap Allow on the phone',
+  offline: 'Offline, replug the cable'
 }
 
 export default function App(): React.JSX.Element {
-  // Sample state only. Real connections arrive in later milestones.
-  const [transport, setTransport] = useState<Transport>('wifi')
-  const [connected, setConnected] = useState(false)
-  const [recording, setRecording] = useState(false)
-  const [paused, setPaused] = useState(false)
-  const [seconds, setSeconds] = useState(0)
-  const [resolution, setResolution] = useState<Resolution>('1080p')
-  const [fps, setFps] = useState<30 | 60>(30)
-  const [mic, setMic] = useState(true)
-  const [front, setFront] = useState(false)
-  const [torch, setTorch] = useState(false)
-  const [zoom, setZoom] = useState(1)
-  const [webcam, setWebcam] = useState(false)
-  const [askSave, setAskSave] = useState<Clip | null>(null)
-  const [clips, setClips] = useState<Clip[]>([])
+  const [transport, setTransport] = useState<Transport>('usb')
+  const [state, setState] = useState<ConnectionState>({ status: 'idle' })
+  const [devices, setDevices] = useState<UsbDevice[]>([])
+  const [adbFound, setAdbFound] = useState(true)
+  const [host, setHost] = useState(() => localStorage.getItem('host') ?? '')
+  const [code, setCode] = useState('')
+
+  const connected = state.status === 'connected'
+  const busy = state.status === 'connecting'
 
   useEffect(() => {
-    if (!recording || paused) return
-    const t = setInterval(() => setSeconds((s) => s + 1), 1000)
-    return () => clearInterval(t)
-  }, [recording, paused])
+    void window.pcc.getState().then(setState)
+    return window.pcc.onState(setState)
+  }, [])
 
-  const hasPreview = connected && transport !== 'bluetooth'
+  // Watch for phones on the cable while the USB tab is open.
+  useEffect(() => {
+    if (transport !== 'usb' || connected) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async (): Promise<void> => {
+      const result = await window.pcc.listUsb()
+      if (stopped) return
+      setAdbFound(result.adbFound)
+      setDevices(result.devices)
+      timer = setTimeout(poll, 2000)
+    }
+    void poll()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [transport, connected])
 
-  function stopRecording(): void {
-    const size = Math.max(1, seconds) * 2.2 * 1024 * 1024
-    setAskSave({ name: `PCC_20261217_${String(clips.length + 1).padStart(6, '0')}.mp4`, size, saved: false })
-    setRecording(false)
-    setPaused(false)
-    setSeconds(0)
-  }
+  // The code is single use, so clear it once it has done its job.
+  useEffect(() => {
+    if (connected) setCode('')
+  }, [connected])
 
-  function answerSave(save: boolean): void {
-    if (askSave) setClips((c) => [{ ...askSave, saved: save }, ...c])
-    setAskSave(null)
+  const device = devices[0]
+  const canConnect =
+    !busy && (transport === 'usb' ? device?.state === 'device' : transport === 'wifi' && host.trim() !== '')
+
+  function connect(): void {
+    const pairingCode = code.trim() || undefined
+    if (transport === 'usb' && device) {
+      void window.pcc.connect({ kind: 'usb', serial: device.serial, code: pairingCode })
+    } else if (transport === 'wifi') {
+      localStorage.setItem('host', host.trim())
+      void window.pcc.connect({ kind: 'wifi', host: host.trim(), code: pairingCode })
+    }
   }
 
   return (
@@ -65,7 +84,7 @@ export default function App(): React.JSX.Element {
           </span>
           <div>
             <div className="brand-name">Phone PC Cam</div>
-            <div className="brand-sub">Demo data</div>
+            <div className="brand-sub">Version 0.1</div>
           </div>
         </div>
 
@@ -75,10 +94,8 @@ export default function App(): React.JSX.Element {
             <button
               key={t.id}
               className={`transport ${transport === t.id ? 'active' : ''}`}
-              onClick={() => {
-                setTransport(t.id)
-                setConnected(false)
-              }}
+              disabled={connected || busy}
+              onClick={() => setTransport(t.id)}
             >
               <strong>{t.label}</strong>
               <span>{t.note}</span>
@@ -90,132 +107,94 @@ export default function App(): React.JSX.Element {
         <div className="phone-card">
           <span className={`dot ${connected ? 'on' : ''}`} />
           <div className="grow">
-            <div>{connected ? 'Pixel (demo)' : 'No phone connected'}</div>
-            <small>{connected ? `Connected over ${TRANSPORTS.find((t) => t.id === transport)?.label}` : 'Open the app on your phone'}</small>
+            {connected ? (
+              <>
+                <div>{state.phone?.name}</div>
+                <small>
+                  {state.phone?.model ? `${state.phone.model} · Android ${state.phone.android}` : 'Connected'}
+                </small>
+              </>
+            ) : transport === 'usb' ? (
+              <>
+                <div>{device ? (device.model ?? device.serial) : 'No phone on the cable'}</div>
+                <small>
+                  {!adbFound
+                    ? 'USB support files are missing'
+                    : device
+                      ? (USB_STATE[device.state] ?? device.state)
+                      : 'Plug in the phone with USB debugging on'}
+                </small>
+              </>
+            ) : (
+              <>
+                <div>Not connected</div>
+                <small>Open the app on your phone</small>
+              </>
+            )}
           </div>
         </div>
-        <button className="primary wide" onClick={() => setConnected((c) => !c)}>
-          {connected ? 'Disconnect' : 'Connect phone'}
-        </button>
-        <button className="ghost wide" disabled={connected}>
-          Pair a new phone (QR)
-        </button>
+
+        {!connected && transport !== 'bluetooth' && (
+          <form
+            className="connect-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (canConnect) connect()
+            }}
+          >
+            {transport === 'wifi' && (
+              <label>
+                Phone address
+                <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="192.168.1.20" />
+              </label>
+            )}
+            <label>
+              Pairing code (first time only)
+              <input
+                className="code"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                placeholder="XXXXX-XXXXX"
+                maxLength={11}
+                spellCheck={false}
+              />
+            </label>
+            <button type="submit" className="primary wide" disabled={!canConnect}>
+              {busy ? 'Connecting…' : 'Connect phone'}
+            </button>
+          </form>
+        )}
+        {connected && (
+          <button className="ghost wide" onClick={() => void window.pcc.disconnect()}>
+            Disconnect
+          </button>
+        )}
+        {state.status === 'error' && (
+          <p className="error" role="alert">
+            {state.message}
+          </p>
+        )}
 
         <div className="spacer" />
-        <small className="muted">Recordings stay on the phone. You choose whether to copy each one to this PC.</small>
+        <small className="muted">The connection is encrypted and only paired PCs can use your phone.</small>
       </aside>
 
       <main className="main">
         <header className="topbar">
-          <h1>{front ? 'Front camera' : 'Back camera'}</h1>
-          <div className="chips">
-            {recording && <span className={`chip rec ${paused ? 'paused' : ''}`}>{paused ? 'PAUSED' : 'REC'} {formatDuration(seconds)}</span>}
-            {webcam && <span className="chip">Webcam on</span>}
-            <span className="chip">{resolution} · {fps} fps</span>
-          </div>
+          <h1>{connected ? `Connected to ${state.phone?.name}` : 'Not connected'}</h1>
         </header>
-
         <section className="stage">
-          {hasPreview ? (
-            <div className="preview" style={{ transform: `scale(${zoom})` }}>
-              <span>Live preview</span>
-            </div>
-          ) : (
-            <div className="empty">
-              <div className="empty-icon">▶</div>
-              <h2>{connected ? 'No live video over Bluetooth' : 'Connect your phone to start'}</h2>
-              <p>
-                {connected
-                  ? 'You can still start and stop recording and copy files. Use Wi-Fi or USB for a live preview.'
-                  : 'Pick a connection on the left, then press Connect phone.'}
-              </p>
-            </div>
-          )}
-        </section>
-
-        <section className="controls">
-          <div className="control-row">
-            {!recording ? (
-              <button className="record" disabled={!connected} onClick={() => setRecording(true)} aria-label="Start recording">
-                <span />
-              </button>
-            ) : (
-              <>
-                <button className="ghost" onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</button>
-                <button className="record on" onClick={stopRecording} aria-label="Stop recording">
-                  <span />
-                </button>
-              </>
-            )}
-            <button className="ghost" disabled={!connected} onClick={() => setFront((f) => !f)}>Switch camera</button>
-            <button className={`ghost ${torch ? 'lit' : ''}`} disabled={!connected || front} onClick={() => setTorch((t) => !t)}>Flash</button>
-            <label className="zoom">
-              Zoom {zoom.toFixed(1)}×
-              <input type="range" min={1} max={5} step={0.1} value={zoom} disabled={!connected} onChange={(e) => setZoom(Number(e.target.value))} />
-            </label>
+          <div className="empty">
+            <div className="empty-icon">▶</div>
+            <h2>{connected ? 'Your phone is linked' : 'Connect your phone to start'}</h2>
+            <p>
+              {connected
+                ? 'Live preview, recording controls and file copy arrive in the next updates.'
+                : 'On the phone, tap “Pair with PC”. Then enter the code on the left and press Connect phone.'}
+            </p>
           </div>
         </section>
       </main>
-
-      <aside className="panel">
-        <h3>Quality</h3>
-        <div className="seg">
-          {(['720p', '1080p', '2160p'] as Resolution[]).map((r) => (
-            <button key={r} className={resolution === r ? 'active' : ''} disabled={recording} onClick={() => setResolution(r)}>
-              {r === '2160p' ? '4K' : r}
-            </button>
-          ))}
-        </div>
-        <div className="seg">
-          {([30, 60] as const).map((f) => (
-            <button key={f} className={fps === f ? 'active' : ''} disabled={recording} onClick={() => setFps(f)}>
-              {f} fps
-            </button>
-          ))}
-        </div>
-        <label className="toggle">
-          <input type="checkbox" checked={mic} disabled={recording} onChange={(e) => setMic(e.target.checked)} />
-          Record microphone
-        </label>
-
-        <h3>Use as PC webcam</h3>
-        <label className="toggle">
-          <input type="checkbox" checked={webcam} disabled={!hasPreview} onChange={(e) => setWebcam(e.target.checked)} />
-          Show up as “Phone PC Cam” in Zoom, Meet and Teams
-        </label>
-
-        <h3>Recordings</h3>
-        {clips.length === 0 ? (
-          <small className="muted">Nothing recorded yet.</small>
-        ) : (
-          <ul className="clips">
-            {clips.map((c) => (
-              <li key={c.name}>
-                <div className="grow">
-                  <div>{c.name}</div>
-                  <small>{formatBytes(c.size)}</small>
-                </div>
-                <span className={`tag ${c.saved ? 'ok' : ''}`}>{c.saved ? 'Phone + PC' : 'Phone only'}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </aside>
-
-      {askSave && (
-        <div className="overlay">
-          <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
-            <h2 id="dlg-title">Save a copy to this PC?</h2>
-            <p>
-              {askSave.name} ({formatBytes(askSave.size)}) is saved on your phone. Do you also want a copy here?
-            </p>
-            <div className="dialog-actions">
-              <button className="ghost" onClick={() => answerSave(false)}>Keep on phone only</button>
-              <button className="primary" onClick={() => answerSave(true)}>Copy to PC</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

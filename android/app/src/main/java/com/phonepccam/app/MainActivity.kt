@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        (application as PccApp).server.start()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(Modifier.fillMaxSize()) { Home() }
@@ -66,10 +67,9 @@ private fun Home() {
     if (allowed) {
         Box(Modifier.fillMaxSize()) {
             Viewfinder(Modifier.fillMaxSize())
-            Text(
-                "Not connected to a PC yet",
-                Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(24.dp),
-                style = MaterialTheme.typography.titleMedium,
+            ConnectionCard(
+                (context.applicationContext as PccApp).server,
+                Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp),
             )
         }
     } else {

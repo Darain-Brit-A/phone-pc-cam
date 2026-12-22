@@ -11,11 +11,14 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "predist": "node scripts/copy-adb.mjs",
     "dist": "electron-vite build && electron-builder --win --x64"
   },
   "dependencies": {
+    "@peculiar/x509": "^3.1.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

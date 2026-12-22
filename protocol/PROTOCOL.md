@@ -8,7 +8,10 @@ The phone is the server, the PC is the client. TLS 1.3 with mutual certificates 
 - The phone scans it, asks the user to confirm, and for 120 seconds accepts only a client with that fingerprint.
 - Both sides prove knowledge of the token: `HMAC-SHA256(token, "pcc-pair" || role || phoneFp || pcFp || nonces)`. The token is never sent or logged.
 - Afterwards each side rejects any certificate it has not stored. The phone can revoke a PC.
-- A typed-code fallback for when the QR code cannot be scanned is specified in the pairing milestone.
+
+### Typed-code pairing (implemented first; QR comes later)
+The phone shows a 10-character code (about 49 bits), valid for 2 minutes, single use, 3 attempts. The PC user types it.
+`hello {proto, role, name, nonce}` from the PC, `hello {proto, name, nonce, paired}` from the phone, then `pair.proof {mac}` and `pair.ok {mac}` with the HMAC above keyed by the code.
 
 ## Frames
 Header: `u8 type | u8 flags | u16 reserved | u32 length (big-endian)`, then the payload (max 1 MiB).
