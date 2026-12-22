@@ -5,6 +5,9 @@ directories:
   buildResources: build
 files:
   - out/**
+extraResources:
+  - from: resources/adb
+    to: adb
 win:
   target:
     - target: nsis

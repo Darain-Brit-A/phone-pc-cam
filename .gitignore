@@ -18,3 +18,4 @@ local.properties
 .idea/
 *.apk
 *.aab
+desktop/resources/adb/

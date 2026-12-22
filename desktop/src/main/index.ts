@@ -1,5 +1,6 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
+import { registerIpc } from './ipc'
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -45,6 +46,9 @@ if (!app.requestSingleInstanceLock()) {
       win.focus()
     }
   })
-  void app.whenReady().then(createWindow)
+  void app.whenReady().then(async () => {
+    await registerIpc()
+    createWindow()
+  })
   app.on('window-all-closed', () => app.quit())
 }
